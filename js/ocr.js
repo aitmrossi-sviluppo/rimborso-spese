@@ -215,18 +215,29 @@ async function riconosci(canvas, onProgresso, { soglia = false, ...prep } = {}) 
   }
 }
 
-async function daImmagine(file, onProgresso) {
-  let bitmap;
+async function caricaBitmap(file) {
   try {
-    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    return await createImageBitmap(file, { imageOrientation: 'from-image' });
   } catch {
-    bitmap = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(img);
       img.onerror = () => reject(new Error('Immagine non leggibile'));
       img.src = URL.createObjectURL(file);
     });
   }
+}
+
+/** Solo archivio: la foto ridotta a 2000 px in JPEG, senza leggerla (pesa 5-10 volte meno dell'originale). */
+export async function comprimiFoto(file) {
+  const bitmap = await caricaBitmap(file);
+  const blob = await aBlob(ridimensiona(bitmap, bitmap.width, bitmap.height));
+  bitmap.close?.();
+  return blob;
+}
+
+async function daImmagine(file, onProgresso) {
+  const bitmap = await caricaBitmap(file);
   const canvas = ridimensiona(bitmap, bitmap.width, bitmap.height);
   const qualita = qualitaFoto(canvas);
   const immagine = await aBlob(canvas);

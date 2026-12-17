@@ -1,7 +1,7 @@
 import { CATEGORIE, unisciLetture, parseImporto, letturaAffidabile } from './parse.js';
 import { impostazioniIa, salvaImpostazioniIa, chiaveMascherata, provaChiave, leggiConIa, descriviErrore } from './ia.js';
-import { tutteLeVoci, salvaVoce, eliminaVoce, salvaFile, leggiFile, chiediPersistenza, leggiImpostazione, momentoModifica } from './db.js';
-import { leggiDocumento, preparaOcr } from './ocr.js';
+import { tutteLeVoci, salvaVoce, eliminaVoce, salvaFile, leggiFile, chiediPersistenza, leggiImpostazione, salvaImpostazione, momentoModifica } from './db.js';
+import { leggiDocumento, preparaOcr, comprimiFoto } from './ocr.js';
 import { icona } from './icone.js';
 import { cambioBce, daFranchi } from './cambi.js';
 
@@ -123,10 +123,11 @@ function disegnaCartello() {
   const voci = vociDelMese();
   const t = totali(voci);
   const daConf = voci.filter(v => !v.confermato).length;
+  const daLeg = voci.filter(v => !v.confermato && v.daLeggere).length;
   const daConvertire = chfDaConvertire(voci);
   $('#cartello-totale').innerHTML = voci.length
     ? `<span class="totale-cifra"><span class="vh">Totale del mese </span>${fmt.format(t.eur)} €</span>
-       <span class="totale-meta">${voci.length} ${voci.length === 1 ? 'scontrino' : 'scontrini'}${daConf ? `<span class="sep">•</span><span class="meta-vaschetta">${daConf} in vaschetta</span>` : ''}${t.chf ? `<span class="sep">•</span>${fmt.format(t.chf)} CHF in origine` : ''}</span>${daConvertire ? `<span class="totale-avviso">${fmt.format(daConvertire)} CHF ancora da convertire in euro</span>` : ''}`
+       <span class="totale-meta">${voci.length} ${voci.length === 1 ? 'scontrino' : 'scontrini'}${daLeg ? `<span class="sep">•</span><span class="meta-vaschetta">${daLeg} da leggere</span>` : ''}${daConf - daLeg ? `<span class="sep">•</span><span class="meta-vaschetta">${daConf - daLeg} in vaschetta</span>` : ''}${t.chf ? `<span class="sep">•</span>${fmt.format(t.chf)} CHF in origine` : ''}</span>${daConvertire ? `<span class="totale-avviso">${fmt.format(daConvertire)} CHF ancora da convertire in euro</span>` : ''}`
     : '<span class="totale-cifra">0,00 €</span>';
   const ultimoMese = [meseDi(oggiIso()), ...stato.voci.map(v => meseDi(dataVoce(v)))].sort().pop();
   $('#mese-succ').disabled = stato.mese >= ultimoMese;
@@ -202,11 +203,14 @@ function disegnaElenco() {
   f.setAttribute('aria-label', 'Togli il filtro ' + nomeCategoria(stato.filtro));
   $('#titolo-elenco').textContent = stato.filtro ? 'Filtrati per categoria' : 'Scontrini del mese';
   $('#elenco-vuoto').hidden = voci.length > 0;
-  const vaschetta = voci.filter(v => !v.confermato), archiviati = voci.filter(v => v.confermato);
-  const gruppo = (titolo, nota, lista) => lista.length
-    ? `<li class="gruppo"><h3>${titolo}</h3>${nota ? `<span>${nota}</span>` : ''}</li>` + lista.map(v => rigaElenco(v, numeri.get(v.id))).join('')
+  const daLeggere = voci.filter(v => v.daLeggere && !v.confermato);
+  const vaschetta = voci.filter(v => !v.confermato && !v.daLeggere), archiviati = voci.filter(v => v.confermato);
+  const gruppo = (titolo, nota, lista, extra = '') => lista.length
+    ? `<li class="gruppo"><h3>${titolo}</h3>${nota ? `<span>${nota}</span>` : ''}${extra}</li>` + lista.map(v => rigaElenco(v, numeri.get(v.id))).join('')
     : '';
-  $('#elenco').innerHTML = gruppo('In vaschetta', 'da controllare e confermare', vaschetta) + gruppo('Archiviati', '', archiviati);
+  const liberi = daLeggere.filter(v => !stato.inLettura.has(v.id)).length;
+  const leggi = liberi ? `<button type="button" class="link leggi-tutte" data-leggi-tutte>Leggi ${liberi === 1 ? 'la foto' : 'tutte (' + liberi + ')'}</button>` : '';
+  $('#elenco').innerHTML = gruppo('Da leggere', 'foto archiviate', daLeggere, leggi) + gruppo('In vaschetta', 'da controllare e confermare', vaschetta) + gruppo('Archiviati', '', archiviati);
 }
 
 function rigaElenco(v, n) {
@@ -214,7 +218,7 @@ function rigaElenco(v, n) {
   const daConf = !v.confermato;
   const dettagli = [
     lettura ? 'Lettura in corso…' : null,
-    v.data ? fmtGiorno.format(new Date(v.data + 'T12:00')) : 'senza data',
+    v.data ? fmtGiorno.format(new Date(v.data + 'T12:00')) : v.daLeggere ? 'foto del ' + fmtGiorno.format(new Date(v.creato)) : 'senza data',
     v.categoria ? `\u0000${nomeCategoria(v.categoria)}` : null
   ].filter(Boolean).map(esc).map(s => s.replace('\u0000', '<i class="tacca"></i>')).join('<span class="sep">•</span>') + (v.inseritoDa ? `<span class="solo-largo"><span class="sep">•</span>${esc(v.inseritoDa)}</span>` : '');
   const importi = [];
@@ -223,13 +227,14 @@ function rigaElenco(v, n) {
   return `<li><a class="voce${daConf ? ' da-confermare' : ''}${lettura ? ' in-lettura' : ''}" data-cat="${esc(v.categoria || '')}" href="#/scontrino/${v.id}">
     <span class="protocollo" aria-label="Numero ${n}">${n}</span>
     <span class="voce-corpo">
-      <span class="voce-nome">${esc(v.ragioneSociale || (lettura ? 'Lettura dello scontrino' : 'Senza ragione sociale'))}</span>
+      <span class="voce-nome">${esc(v.ragioneSociale || (lettura ? 'Lettura dello scontrino' : v.daLeggere ? 'Foto da leggere' : 'Senza ragione sociale'))}</span>
       <span class="voce-dettagli">${dettagli}</span>${daConf && !lettura ? '<span class="vh"> (da confermare)</span>' : ''}
     </span>
     <span class="voce-importo">${importi.length ? `${importi[0]}${importi[1] ? `<small>${importi[1]}</small>` : ''}` : '—'}</span>
   </a></li>`;
 }
 
+$('#elenco').addEventListener('click', e => { if (e.target.closest('[data-leggi-tutte]')) { e.preventDefault(); leggiArchiviate(); } });
 $('#filtro-attivo').addEventListener('click', () => { stato.filtro = null; disegnaCartello(); disegnaElenco(); });
 
 /* ---------------- Acquisizione: fotocamera, file, trascinamento ---------------- */
@@ -301,8 +306,12 @@ window.addEventListener('drop', e => {
 });
 
 async function acquisisci(files, apriScheda) {
+  const zip = files.filter(f => /\.zip$/i.test(f.name) || /zip/.test(f.type));
+  for (const z of zip) await importaFile(z);
+  files = files.filter(f => !zip.includes(f));
   if (!files.length) return;
   chiediPersistenza();
+  if ((await leggiImpostazione('modoFoto')) === 'archivio') return archivia(files);
   for (const file of files) {
     const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     const voce = {
@@ -325,6 +334,49 @@ async function acquisisci(files, apriScheda) {
     }
   }
   if (!apriScheda) { stato.mese = meseDi(oggiIso()); vai('#/'); }
+  elaboraCoda();
+}
+
+/**
+ * Solo archivio: la foto si salva (ridotta) senza leggerla. Viaggia con «Invia all'ufficio»
+ * e sul PC dell'ufficio si legge con «Leggi tutte».
+ */
+async function archivia(files) {
+  for (const file of files) {
+    const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    const voce = {
+      id: crypto.randomUUID(), creato: Date.now(),
+      data: null, ragioneSociale: '', numeroDocumento: '', categoria: null, motivazione: '',
+      importoEur: null, importoChf: null, inseritoDa: stato.profilo || '',
+      confermato: false, daConfermare: [], haOriginale: pdf, nomeOriginale: file.name || '', daLeggere: true
+    };
+    const ridotta = pdf ? null : await comprimiFoto(file).catch(() => null);
+    const immagine = ridotta && ridotta.size < file.size ? ridotta : file;
+    await salvaFile(pdf ? { id: voce.id, originale: file } : { id: voce.id, immagine });
+    await salvaVoce(voce);
+    stato.voci.push(voce);
+  }
+  stato.mese = meseDi(oggiIso());
+  vai('#/');
+  disegnaElenco();
+  avvisa(`${files.length === 1 ? 'Foto archiviata' : files.length + ' foto archiviate'}: le legge l'ufficio. Ricordati «Invia all'ufficio».`);
+}
+
+/** Mette in coda di lettura le foto archiviate (tutte, o quelle indicate). */
+async function leggiArchiviate(voci = stato.voci.filter(v => v.daLeggere && !stato.inLettura.has(v.id))) {
+  let n = 0;
+  for (const voce of voci) {
+    const f = await leggiFile(voce.id);
+    const sorgente = f?.originale || f?.immagine;
+    if (!sorgente) continue;
+    const file = sorgente instanceof File ? sorgente : new File([sorgente], voce.haOriginale ? 'scontrino.pdf' : 'scontrino.jpg', { type: sorgente.type });
+    voce.erroreLettura = null; voce.inLettura = true;
+    stato.inLettura.set(voce.id, { valore: 0, fase: 'attesa' });
+    stato.coda.push({ voce, file }); stato.codaTotale++;
+    n++;
+  }
+  if (!n) return avvisa('Le foto da leggere non sono su questo dispositivo.');
+  if (!location.hash.startsWith('#/scontrino/')) disegnaElenco();
   elaboraCoda();
 }
 
@@ -355,6 +407,7 @@ async function elaboraCoda() {
       if (ia?.length) scontrini = ia;
       applicaLettura(voce, testo, scontrini);
       voce.erroreLettura = null;
+      delete voce.daLeggere;
       await calcolaEuro(voce).catch(() => {});
       if (!rilettura && scontrini.length > 1) await separaScontrini(voce, scontrini.slice(1), { immagine, originale, nome: file.name });
     } catch (err) {
@@ -726,7 +779,10 @@ function aggiornaMessaggioOcr(voce) {
   const m = $('#messaggio-ocr');
   if (!m) return;
   const lettura = stato.inLettura.get(voce.id);
-  if (voce.erroreLettura && !lettura) {
+  if (voce.daLeggere && !lettura && !voce.erroreLettura) {
+    m.innerHTML = `<p class="avviso">Foto archiviata senza lettura: di solito la legge l'ufficio. <button type="button" class="bottone secondario bottone-mini" id="leggi-ora">Leggi ora</button></p>`;
+    $('#leggi-ora').addEventListener('click', async () => { await leggiArchiviate([voce]); aggiornaMessaggioOcr(voce); aggiornaLetturaScheda(voce.id); });
+  } else if (voce.erroreLettura && !lettura) {
     m.innerHTML = `<p class="messaggio-ocr">${esc(voce.erroreLettura)} <button type="button" class="bottone secondario bottone-mini" id="rileggi">Rileggi</button></p>`;
     $('#rileggi').addEventListener('click', () => rileggi(voce));
   } else if (((voce.daConfermare || []).length || voce.qualitaFoto?.length) && !lettura) {
@@ -890,7 +946,27 @@ function disegnaEsporta() {
   aggiornaNotaArchivio();
   disegnaInvii();
   disegnaIa();
+  leggiImpostazione('modoFoto').then(m => document.querySelectorAll('input[name="modoFoto"]').forEach(i => { i.checked = i.value === (m || 'subito'); }));
 }
+
+$('#modo-foto').addEventListener('change', async e => {
+  await salvaImpostazione('modoFoto', e.target.value);
+  avvisa(e.target.value === 'archivio' ? 'Le foto di questo dispositivo vengono solo archiviate: le legge l\u2019ufficio.' : 'Le foto di questo dispositivo vengono lette subito.');
+});
+
+$('#bottone-taratura').addEventListener('click', async () => {
+  const b = $('#bottone-taratura'); b.disabled = true;
+  $('#stato-taratura').textContent = 'Preparo il pacchetto…';
+  try {
+    const { creaPacchettoTaratura, condividiOScarica } = await import('./esporta.js');
+    const r = await creaPacchettoTaratura(stato.voci);
+    if (!r) { $('#stato-taratura').textContent = 'Nessuno scontrino confermato con foto su questo dispositivo.'; return; }
+    const esito = await condividiOScarica(r.file);
+    $('#stato-taratura').textContent = esito === 'annullato' ? '' : `Pacchetto con ${r.quanti} scontrini ${esito === 'condiviso' ? 'condiviso' : 'scaricato'}: ${r.file.name}.`;
+  } catch (e) {
+    console.error(e); $('#stato-taratura').textContent = 'Non sono riuscito a creare il pacchetto.';
+  } finally { b.disabled = false; }
+});
 
 /* ---------------- Impostazioni della lettura con IA ---------------- */
 
@@ -959,7 +1035,11 @@ formEsporta.addEventListener('submit', async e => {
 $('#input-importa').addEventListener('change', async e => {
   const file = e.target.files[0];
   e.target.value = '';
-  if (!file) return;
+  if (file) importaFile(file);
+});
+
+/** Pacchetto «Invia all'ufficio» o Excel esportato da un altro dispositivo. */
+async function importaFile(file) {
   try {
     const inv = await moduloInvii();
     const pacchetto = await inv.leggiPacchetto(file);
@@ -984,7 +1064,7 @@ $('#input-importa').addEventListener('change', async e => {
     console.error(err);
     avvisa(err.message || 'File non riconosciuto.');
   }
-});
+}
 
 $('#scelta-profilo').addEventListener('change', e => { impostaProfilo(e.target.value); avvisa(`Questo dispositivo è di: ${e.target.value}.`); disegnaInvii(); });
 

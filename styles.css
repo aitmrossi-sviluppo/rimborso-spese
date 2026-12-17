@@ -191,6 +191,7 @@ strong { font-weight: 700; }
 .gruppo:first-child { margin-top: 2px; }
 .gruppo h3 { font-family: var(--condensato); font-weight: 700; font-size: 15px; letter-spacing: .08em; text-transform: uppercase; color: var(--inchiostro-2); }
 .gruppo span { font-size: 14px; color: var(--inchiostro-2); }
+.gruppo .leggi-tutte { margin-left: auto; font-size: 15px; }
 .voce {
   --carta: var(--foglio);
   display: flex; align-items: center; gap: 12px;

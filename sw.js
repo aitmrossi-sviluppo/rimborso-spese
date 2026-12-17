@@ -1,5 +1,5 @@
 // Funzionamento offline: l'app e le librerie restano in cache dopo il primo uso.
-const VERSIONE = 'scontrini-v8';
+const VERSIONE = 'scontrini-v9';
 const GUSCIO = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/main.js', 'js/parse.js', 'js/db.js', 'js/ocr.js', 'js/icone.js', 'js/esporta.js', 'js/cambi.js', 'js/invii.js', 'js/ia.js',

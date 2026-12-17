@@ -132,6 +132,29 @@ export async function creaEsportazione(voci, { titolo, conFile }) {
 
 export { condividiOScarica } from './invii.js';
 
+/**
+ * Pacchetto di taratura: per ogni scontrino confermato con foto, la foto, il testo letto (OCR)
+ * e i dati confermati dalla persona, che sono le risposte giuste per il banco di prova.
+ */
+export async function creaPacchettoTaratura(voci) {
+  const contenuto = {}, elenco = [];
+  for (const v of voci) {
+    if (!v.confermato) continue;
+    const f = await leggiFile(v.id);
+    if (!f?.immagine && !f?.originale) continue;
+    const percorso = f.immagine ? `foto/${v.id}.jpg` : `pdf/${v.id}.pdf`;
+    contenuto[percorso] = [new Uint8Array(await (f.immagine || f.originale).arrayBuffer()), { level: 0 }];
+    elenco.push({
+      id: v.id, file: percorso, lettoDa: v.lettoDa || null, testoOcr: v.testoOcr || '',
+      attesi: { data: v.data, ragioneSociale: v.ragioneSociale, numeroDocumento: v.numeroDocumento || null, importoEur: v.importoEur, importoChf: v.importoChf, categoria: v.categoria, ricevutaPos: !!v.ricevutaPos, partitaIva: v.partitaIva || null }
+    });
+  }
+  if (!elenco.length) return null;
+  contenuto['taratura.json'] = new TextEncoder().encode(JSON.stringify({ formato: 'scontrini-taratura', versione: 1, creato: new Date().toISOString(), scontrini: elenco }, null, 1));
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return { file: new File([zipSync(contenuto)], `Scontrini_taratura_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.zip`, { type: 'application/zip' }), quanti: elenco.length };
+}
+
 function isoDaCella(v) {
   if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
   if (typeof v === 'string') {

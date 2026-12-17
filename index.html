@@ -105,6 +105,13 @@
           <p class="nota">Su Android si apre il menu Condividi: scegli <strong>OneDrive</strong> e salva nella cartella delle note spese. Dal PC lo apri con Excel. Se la condivisione non è disponibile il file viene scaricato.</p>
         </form>
 
+        <h2>Taratura della lettura</h2>
+        <div class="pannello">
+          <p>Crea un pacchetto con gli scontrini confermati: foto, testo letto e dati giusti. Serve a migliorare la lettura degli scontrini: più sono, meglio è. Contiene dati veri: salvalo su OneDrive e non pubblicarlo.</p>
+          <button class="bottone secondario" type="button" id="bottone-taratura"><span class="ico-slot" data-icona="esporta"></span>Crea pacchetto di taratura</button>
+          <p class="nota" id="stato-taratura"></p>
+        </div>
+
         <h2>Unisci da un altro dispositivo</h2>
         <div class="pannello">
           <p>Carica a mano un file <strong>.xlsx</strong> o <strong>.zip</strong> esportato o inviato da quest'app (per esempio dal telefono del titolare). Gli scontrini già presenti vengono aggiornati, i nuovi aggiunti.</p>
@@ -144,6 +151,13 @@
             <div class="segmenti" role="radiogroup" id="scelta-profilo">
               <label><input type="radio" name="profilo" value="Titolare"><span>Titolare</span></label>
               <label><input type="radio" name="profilo" value="Amministrativa"><span>Amministrativa</span></label>
+            </div>
+          </fieldset>
+          <fieldset class="campo">
+            <legend>Foto scattate o caricate qui</legend>
+            <div class="segmenti" role="radiogroup" id="modo-foto">
+              <label><input type="radio" name="modoFoto" value="subito"><span>Leggile subito</span></label>
+              <label><input type="radio" name="modoFoto" value="archivio"><span>Solo archivio, le legge l'ufficio</span></label>
             </div>
           </fieldset>
           <p class="nota" id="nota-archivio"></p>
