@@ -1,5 +1,5 @@
 import { CATEGORIE, unisciLetture, parseImporto } from './parse.js';
-import { tutteLeVoci, salvaVoce, eliminaVoce, salvaFile, leggiFile, chiediPersistenza, leggiImpostazione } from './db.js';
+import { tutteLeVoci, salvaVoce, eliminaVoce, salvaFile, leggiFile, chiediPersistenza, leggiImpostazione, momentoModifica } from './db.js';
 import { leggiDocumento, preparaOcr } from './ocr.js';
 import { icona } from './icone.js';
 import { cambioBce, daFranchi } from './cambi.js';
@@ -256,9 +256,20 @@ function promuovi(voce) {
 }
 
 /** Foto o PDF aggiunti dopo a uno scontrino scritto a mano: si legge e si compilano solo i campi vuoti. */
-async function aggiungiFoto(voce, file) {
+async function aggiungiFoto(voce, file, { sostituisci = false } = {}) {
   promuovi(voce);
   clearTimeout(salvataggioRitardato);
+  if (sostituisci) {
+    // Foto rifatta: i campi letti dalla foto vecchia e non toccati si rileggono da capo.
+    const form = $('#form-scheda');
+    for (const k of voce.daConfermare || []) {
+      voce[k] = k === 'importoEur' || k === 'importoChf' || k === 'data' || k === 'categoria' ? null : '';
+      if (k === 'categoria') form?.querySelectorAll('input[name="categoria"]').forEach(i => { i.checked = false; });
+      else if (form?.elements[k]) form.elements[k].value = '';
+    }
+    voce.daConfermare = [];
+    voce.qualitaFoto = null; voce.negozioNoto = null;
+  }
   const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   if (voce.dataPredefinita) voce.data = null;
   delete voce.dataPredefinita;
@@ -325,7 +336,7 @@ async function elaboraCoda() {
     const indice = stato.codaTotale - stato.coda.length;
     mostraCoda(indice, file.name, 0);
     try {
-      const { testo, testi, immagine, originale } = await leggiDocumento(file, p => {
+      const { testo, testi, immagine, originale, qualita } = await leggiDocumento(file, p => {
         const valore = p.fase === 'lettura' || p.fase === 'rilettura' ? 0.15 + p.valore * 0.85 : p.valore * 0.15;
         stato.inLettura.set(voce.id, { valore, fase: p.fase });
         mostraCoda(indice, file.name, valore);
@@ -333,6 +344,7 @@ async function elaboraCoda() {
       });
       await salvaFile({ id: voce.id, immagine, originale: originale || undefined, nomeOriginale: file.name });
       if (stato.anteprime.has(voce.id)) { URL.revokeObjectURL(stato.anteprime.get(voce.id)); stato.anteprime.delete(voce.id); }
+      voce.qualitaFoto = qualita?.problemi?.length ? qualita.problemi : null;
       const scontrini = applicaLettura(voce, testo, testi);
       voce.erroreLettura = null;
       await calcolaEuro(voce).catch(() => {});
@@ -361,6 +373,14 @@ function applicaLettura(voce, testo, testi = [testo]) {
 
 function compila(voce, c) {
   voce.ricevutaPos = !!c.ricevutaPos;
+  if (c.partitaIva) voce.partitaIva = c.partitaIva;
+  const noto = negozioNoto(voce, c);
+  if (noto) {
+    // Negozio già confermato in passato: nome e categoria di allora valgono più di quanto letto ora.
+    c = { ...c, ragioneSociale: noto.ragioneSociale || c.ragioneSociale, categoria: noto.categoria || c.categoria };
+    voce.negozioNoto = noto.id;
+    if (!voce.partitaIva && noto.partitaIva) voce.partitaIva = noto.partitaIva;
+  }
   voce.daConfermare = voce.daConfermare || [];
   for (const k of CAMPI_TESTO) {
     const vuoto = voce[k] == null || voce[k] === '';
@@ -370,6 +390,21 @@ function compila(voce, c) {
     }
   }
   voce.possibileDoppione = trovaDoppione(voce)?.id || null;
+}
+
+/**
+ * Memoria dei negozi: gli scontrini già confermati insegnano nome e categoria.
+ * Si riconosce prima dalla partita IVA (solo cifre, con controllo), poi dal nome letto uguale.
+ * Non serve salvare nulla a parte: la memoria viaggia con gli scontrini (anche con «Invia all'ufficio»).
+ */
+function negozioNoto(voce, c) {
+  const confermati = stato.voci.filter(v => v.confermato && v.id !== voce.id).sort((a, b) => momentoModifica(b) - momentoModifica(a));
+  const piva = c.partitaIva || voce.partitaIva;
+  if (piva) { const v = confermati.find(v => v.partitaIva === piva); if (v) return v; }
+  const chiave = s => String(s || '').toLowerCase().replace(/[^a-zà-ÿ]/g, '');
+  const nome = chiave(c.ragioneSociale);
+  if (nome.length >= 5) return confermati.find(v => chiave(v.ragioneSociale) === nome) || null;
+  return null;
 }
 
 /** Stessa data e stesso importo di un altro scontrino: di solito la ricevuta della carta pinzata allo scontrino. */
@@ -662,19 +697,32 @@ function aggiornaMessaggioOcr(voce) {
   if (voce.erroreLettura && !lettura) {
     m.innerHTML = `<p class="messaggio-ocr">${esc(voce.erroreLettura)} <button type="button" class="bottone secondario bottone-mini" id="rileggi">Rileggi</button></p>`;
     $('#rileggi').addEventListener('click', () => rileggi(voce));
-  } else if ((voce.daConfermare || []).length && !lettura) {
-    m.innerHTML = `<p class="messaggio-ocr">I campi in giallo sono stati letti dallo scontrino: confrontali con la foto, correggi se serve e conferma.${notaLettura(voce)}</p>`;
+  } else if (((voce.daConfermare || []).length || voce.qualitaFoto?.length) && !lettura) {
+    const gialli = (voce.daConfermare || []).length ? 'I campi in giallo sono stati letti dallo scontrino: confrontali con la foto, correggi se serve e conferma.' : '';
+    const foto = avvisoFoto(voce), nota = notaLettura(voce);
+    m.innerHTML = `<p class="messaggio-ocr">${foto}${foto && gialli ? '<br>' : ''}${gialli}${nota && (foto || gialli) ? '<br>' : ''}${nota}</p>`;
     m.querySelector('[data-apri]')?.addEventListener('click', e => vai(`#/scontrino/${e.currentTarget.dataset.apri}`));
+    m.querySelector('[data-rifai]')?.addEventListener('change', e => { const f = e.target.files[0]; if (f) aggiungiFoto(voce, f, { sostituisci: true }); });
   } else m.innerHTML = '';
+}
+
+const PROBLEMI_FOTO = { buia: 'è buia', sbiadita: 'ha poco contrasto', mossa: 'è mossa o sfocata' };
+function avvisoFoto(voce) {
+  if (!voce.qualitaFoto?.length || voce.confermato) return '';
+  const cosa = voce.qualitaFoto.map(p => PROBLEMI_FOTO[p]).filter(Boolean).join(' e ');
+  return `La foto ${cosa}: i dati letti potrebbero essere sbagliati. Rifalla con più luce (vicino a una finestra o sotto una lampada, senza flash diretto), lo scontrino disteso su un piano scuro e il telefono fermo.
+    <label class="bottone secondario bottone-mini">${icona('fotocamera')}Rifai la foto<input type="file" accept="image/*" capture="environment" data-rifai hidden></label>`;
 }
 
 function notaLettura(voce) {
   const parti = [];
+  const noto = voce.negozioNoto && stato.voci.find(v => v.id === voce.negozioNoto);
+  if (noto) parti.push(`Negozio riconosciuto da uno scontrino già confermato: nome e categoria vengono da lì.`);
   if (voce.stessaFotoDi) parti.push('Nella stessa foto c\u2019erano più scontrini: questo è uno di quelli.');
   if (voce.ricevutaPos) parti.push('Sembra la ricevuta della carta (POS), non lo scontrino.');
   const altro = voce.possibileDoppione && stato.voci.find(v => v.id === voce.possibileDoppione);
   if (altro) parti.push(`C\u2019è già uno scontrino dello stesso giorno con un importo uguale o quasi (${esc(altro.ragioneSociale || 'senza nome')}): se è lo stesso acquisto, tienine uno solo. <button type="button" class="link" data-apri="${altro.id}">Apri l\u2019altro</button>`);
-  return parti.length ? '<br>' + parti.join(' ') : '';
+  return parti.join(' ');
 }
 
 async function rileggi(voce) {

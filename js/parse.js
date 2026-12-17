@@ -226,6 +226,35 @@ function pulisci(r) {
     .replace(/\b([A-ZÀ-Ý][A-ZÀ-Ý'’.]+)\b/g, w => /^(SRL|SRLS|SPA|S\.P\.A\.?|SAS|SNC|SAGL|GMBH|AG|SA|BAR)$/.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase());
 }
 
+/* ---------------- Partita IVA ---------------- */
+
+/** Cifra di controllo della partita IVA italiana: scarta le letture sbagliate di una cifra. */
+export function partitaIvaValida(p) {
+  if (!/^\d{11}$/.test(p) || /^0{11}$/.test(p)) return false;
+  let s = 0;
+  for (let i = 0; i < 10; i++) { let c = +p[i]; if (i % 2) { c *= 2; if (c > 9) c -= 9; } s += c; }
+  return (10 - s % 10) % 10 === +p[10];
+}
+
+/**
+ * Partita IVA italiana (11 cifre con cifra di controllo) o IDI svizzero (CHE-123.456.789).
+ * È la chiave più affidabile per riconoscere un negozio già visto: sono solo cifre.
+ */
+function trovaPartitaIva(righe) {
+  for (const r of righe) {
+    if (!/(p\.?\s?i|part|iva|c\.?\s?f|vat|\bIT\s?\d)/i.test(r)) continue;
+    for (const m of r.matchAll(/(?:IT)?\s?([0-9OoDQIl|SsBZ][0-9OoDQIl|SsBZ .]{10,15})/g)) {
+      const cifre = comeCifre(m[1]).replace(/[^\d]/g, "");
+      for (let i = 0; i + 11 <= cifre.length; i++) if (partitaIvaValida(cifre.slice(i, i + 11))) return cifre.slice(i, i + 11);
+    }
+  }
+  for (const r of righe) {
+    const m = r.match(/CHE[\s\-]?(\d{3})[.\s]?(\d{3})[.\s]?(\d{3})/i);
+    if (m) return `CHE-${m[1]}.${m[2]}.${m[3]}`;
+  }
+  return null;
+}
+
 /* ---------------- Categoria, tipo, insieme ---------------- */
 
 export function suggerisciCategoria(testo) {
@@ -256,6 +285,7 @@ function campiDaRighe(righe) {
     importoEur: valuta === 'EUR' ? totale?.n ?? null : null,
     importoChf: valuta === 'CHF' ? totale?.n ?? null : null,
     ricevutaPos: pos,
+    partitaIva: trovaPartitaIva(righe),
     totaleConfermato: !!totale?.confermato
   };
 }
@@ -323,7 +353,7 @@ export function estraiCampi(testo) {
   return estraiScontrini(testo)[0];
 }
 
-const CAMPI = ['data', 'ragioneSociale', 'numeroDocumento', 'categoria', 'importoEur', 'importoChf'];
+const CAMPI = ['data', 'ragioneSociale', 'numeroDocumento', 'categoria', 'importoEur', 'importoChf', 'partitaIva'];
 
 /**
  * Unisce più letture dello stesso documento (preparazioni diverse dell'immagine):

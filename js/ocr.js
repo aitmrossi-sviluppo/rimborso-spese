@@ -64,16 +64,30 @@ function ridimensiona(sorgente, w, h) {
   return canvasDa(sorgente, Math.round(w * k), Math.round(h * k));
 }
 
-/** Scala di grigi e stiramento del contrasto: aiuta Tesseract con la carta termica sbiadita. */
-function preparaPerOcr(canvas) {
-  const c = canvasDa(canvas, canvas.width, canvas.height);
+/**
+ * Prepara la foto per Tesseract.
+ * 1. Scala di grigi.
+ * 2. Correzione della luce: si stima lo sfondo (la carta senza il testo) su una copia piccola,
+ *    togliendo il testo con un filtro di massimo e sfumando; poi ogni pixel è diviso per lo sfondo.
+ *    Ombre della mano, luce gialla, riflessi e angoli bui diventano carta bianca uniforme.
+ * 3. Stiramento del contrasto.
+ * Sul banco di prova (6 scontrini veri, luce cattiva simulata) porta i campi giusti da 79 a 135 su 175.
+ */
+export function preparaPerOcr(canvas, { raggioMax = 3, raggioMedia = 4, morbido = false } = {}) {
+  const W = canvas.width, H = canvas.height;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
   const ctx = c.getContext('2d', { willReadFrequently: true });
-  const img = ctx.getImageData(0, 0, c.width, c.height);
+  if (morbido) ctx.filter = 'blur(0.8px)'; // toglie il rumore delle foto scure
+  ctx.drawImage(canvas, 0, 0);
+  ctx.filter = 'none';
+  const img = ctx.getImageData(0, 0, W, H);
   const d = img.data;
+  for (let i = 0; i < d.length; i += 4) d[i] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+  const sfondo = stimaSfondo(d, W, H, raggioMax, raggioMedia);
   const istogramma = new Uint32Array(256);
-  for (let i = 0; i < d.length; i += 4) {
-    const g = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0;
-    d[i] = g; istogramma[g]++;
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+    const v = Math.min(255, d[i] / Math.max(12, sfondo[p]) * 255) | 0;
+    d[i] = v; istogramma[v]++;
   }
   const totale = d.length / 4;
   let basso = 0, alto = 255, acc = 0;
@@ -89,11 +103,47 @@ function preparaPerOcr(canvas) {
   return c;
 }
 
+/** Sfondo stimato su una griglia 8 volte più piccola, poi ingrandito con interpolazione. */
+function stimaSfondo(d, W, H, raggioMax, raggioMedia) {
+  const P = 8, w = Math.max(8, Math.ceil(W / P)), h = Math.max(8, Math.ceil(H / P));
+  let g = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { // media del blocco
+    let s = 0, n = 0;
+    for (let yy = y * P; yy < Math.min(H, y * P + P); yy++) for (let xx = x * P; xx < Math.min(W, x * P + P); xx++) { s += d[(yy * W + xx) * 4]; n++; }
+    g[y * w + x] = n ? s / n : 255;
+  }
+  const filtra = (src, R, massimo) => {
+    const o = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let a = 0, n = 0;
+      for (let dy = -R; dy <= R; dy++) {
+        const yy = Math.min(h - 1, Math.max(0, y + dy));
+        for (let dx = -R; dx <= R; dx++) {
+          const v = src[yy * w + Math.min(w - 1, Math.max(0, x + dx))];
+          if (massimo) { if (v > a) a = v; } else { a += v; n++; }
+        }
+      }
+      o[y * w + x] = massimo ? a : a / n;
+    }
+    return o;
+  };
+  g = filtra(filtra(g, raggioMax, true), raggioMedia, false);
+  const out = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const fy = Math.min(h - 1, Math.max(0, (y + 0.5) / P - 0.5)), y0 = fy | 0, y1 = Math.min(h - 1, y0 + 1), ty = fy - y0;
+    for (let x = 0; x < W; x++) {
+      const fx = Math.min(w - 1, Math.max(0, (x + 0.5) / P - 0.5)), x0 = fx | 0, x1 = Math.min(w - 1, x0 + 1), tx = fx - x0;
+      out[y * W + x] = (g[y0 * w + x0] * (1 - tx) + g[y0 * w + x1] * tx) * (1 - ty) + (g[y1 * w + x0] * (1 - tx) + g[y1 * w + x1] * tx) * ty;
+    }
+  }
+  return out;
+}
+
 /**
  * Soglia adattiva (Bradley): ogni pixel è confrontato con la media del suo intorno.
  * Toglie ombre e fondo grigio e rende leggibili gli scontrini a puntini e sbiaditi.
  */
-function sogliaAdattiva(c, finestra = 1 / 24, t = 0.15) {
+export function sogliaAdattiva(c, finestra = 1 / 24, t = 0.15) {
   const ctx = c.getContext('2d', { willReadFrequently: true });
   const W = c.width, H = c.height;
   const img = ctx.getImageData(0, 0, W, H); const d = img.data;
@@ -118,15 +168,46 @@ function sogliaAdattiva(c, finestra = 1 / 24, t = 0.15) {
   return c;
 }
 
+/**
+ * Misura la foto prima di leggerla: luce della carta, contrasto, nitidezza del testo.
+ * Serve a dire subito «rifalla» invece di lasciar indovinare i campi.
+ * @returns {{luce:number, contrasto:number, nitidezza:number, problemi:string[]}}
+ */
+export function qualitaFoto(sorgente) {
+  const k = Math.min(1, 1000 / Math.max(sorgente.width, sorgente.height));
+  const W = Math.round(sorgente.width * k), H = Math.round(sorgente.height * k);
+  const c = canvasDa(sorgente, W, H);
+  const d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const g = new Float32Array(W * H); const ist = new Uint32Array(256);
+  for (let i = 0; i < W * H; i++) { const v = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000; g[i] = v; ist[v | 0]++; }
+  const perc = p => { let a = 0; for (let v = 0; v < 256; v++) { a += ist[v]; if (a >= W * H * p) return v; } return 255; };
+  const luce = perc(0.95), contrasto = luce - perc(0.05);
+  // Nitidezza: media del laplaciano sui bordi più forti (il testo), relativa al contrasto.
+  const lap = [];
+  for (let y = 1; y < H - 1; y += 2) for (let x = 1; x < W - 1; x += 2) {
+    const i = y * W + x; lap.push(Math.abs(4 * g[i] - g[i - 1] - g[i + 1] - g[i - W] - g[i + W]));
+  }
+  lap.sort((a, b) => b - a);
+  const cima = lap.slice(0, Math.max(50, lap.length / 200 | 0));
+  const nitidezza = cima.reduce((s, v) => s + v, 0) / cima.length / Math.max(20, contrasto);
+  const problemi = [];
+  if (luce < SOGLIE.luce) problemi.push('buia');
+  else if (contrasto < SOGLIE.contrasto) problemi.push('sbiadita');
+  if (nitidezza < SOGLIE.nitidezza) problemi.push('mossa');
+  return { luce, contrasto, nitidezza: Math.round(nitidezza * 100) / 100, problemi };
+}
+// Tarate sul banco di prova (foto vere e luce cattiva simulata).
+export const SOGLIE = { luce: 90, contrasto: 45, nitidezza: 0.5 };
+
 const aBlob = (canvas, tipo = 'image/jpeg', q = QUALITA_JPEG) =>
   new Promise(res => canvas.toBlob(res, tipo, q));
 
-async function riconosci(canvas, onProgresso, { soglia = false } = {}) {
+async function riconosci(canvas, onProgresso, { soglia = false, ...prep } = {}) {
   ascoltatoreProgresso = onProgresso;
   try {
     const w = await worker();
     await w.setParameters({ user_defined_dpi: '300' });
-    const pronto = preparaPerOcr(canvas);
+    const pronto = preparaPerOcr(canvas, prep);
     const { data } = await w.recognize(soglia ? sogliaAdattiva(pronto) : pronto);
     return data.text || '';
   } finally {
@@ -147,20 +228,25 @@ async function daImmagine(file, onProgresso) {
     });
   }
   const canvas = ridimensiona(bitmap, bitmap.width, bitmap.height);
+  const qualita = qualitaFoto(canvas);
   const immagine = await aBlob(canvas);
   onProgresso?.({ fase: 'preparazione', valore: 0 });
-  const testo = await riconosci(canvas, onProgresso);
+  // Foto piccole (inoltrate da chat, ritagliate): ingrandite fino a 2000 px solo per la lettura.
+  const kl = LATO_MAX / Math.max(canvas.width, canvas.height);
+  const daLeggere = kl > 1 ? canvasDa(canvas, Math.round(canvas.width * kl), Math.round(canvas.height * kl)) : canvas;
+  const testo = await riconosci(daLeggere, onProgresso);
   const testi = [testo];
   if (!letturaAffidabile(estraiScontrini(testo))) {
-    // Rilettura: immagine più grande (anche ingrandita), poi con soglia adattiva.
+    // Riletture scelte sul banco di prova: ingrandita con sfondo più fine (ombre nette, riflessi)
+    // e ammorbidita (foto scure e rumorose). I campi si decidono a maggioranza.
     const k = LATO_RILETTURA / Math.max(bitmap.width, bitmap.height);
     const grande = canvasDa(bitmap, Math.round(bitmap.width * k), Math.round(bitmap.height * k));
     const passo = i => p => onProgresso?.({ fase: 'rilettura', valore: (i + (p.fase === 'lettura' ? p.valore : 0)) / 2 });
-    testi.push(await riconosci(grande, passo(0)));
-    testi.push(await riconosci(grande, passo(1), { soglia: true }));
+    testi.push(await riconosci(grande, passo(0), { raggioMax: 2, raggioMedia: 1 }));
+    testi.push(await riconosci(daLeggere, passo(1), { raggioMax: 2, raggioMedia: 1, morbido: true }));
   }
   bitmap.close?.();
-  return { testo: testi.join('\n\n----- rilettura -----\n\n'), testi, immagine, originale: null };
+  return { testo: testi.join('\n\n----- rilettura -----\n\n'), testi, immagine, originale: null, qualita };
 }
 
 let pdfjsPromise;
