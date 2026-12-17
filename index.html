@@ -114,6 +114,29 @@
           </label>
         </div>
 
+        <h2>Lettura con intelligenza artificiale</h2>
+        <div class="pannello" id="sezione-ia">
+          <p>Facoltativa. Con una chiave API Anthropic gli scontrini difficili (luce cattiva, stropicciati, storti) vengono letti da Claude invece che dal telefono. La foto viene inviata ai server di Anthropic; serve internet; costa circa 1-2 centesimi a scontrino, addebitati sull'account della chiave.</p>
+          <div class="campo">
+            <label class="etichetta" for="chiave-ia">Chiave API</label>
+            <input type="password" id="chiave-ia" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+          </div>
+          <fieldset class="campo">
+            <legend>Quando usarla</legend>
+            <div class="segmenti" role="radiogroup" id="modo-ia">
+              <label><input type="radio" name="modoIa" value="spenta"><span>Mai</span></label>
+              <label><input type="radio" name="modoIa" value="dubbi"><span>Solo se la lettura è incerta</span></label>
+              <label><input type="radio" name="modoIa" value="sempre"><span>Sempre</span></label>
+            </div>
+          </fieldset>
+          <div class="riga-bottoni">
+            <button class="bottone secondario" type="button" id="salva-ia"></button>
+            <button class="link" type="button" id="rimuovi-ia" hidden>Rimuovi la chiave</button>
+          </div>
+          <p class="nota" id="stato-ia" role="status" aria-live="polite"></p>
+          <p class="nota">La chiave resta solo su questo dispositivo (non va negli Excel né negli invii all'ufficio). Usane una dedicata a quest'app, con un limite di spesa impostato sulla console Anthropic.</p>
+        </div>
+
         <h2>Questo dispositivo</h2>
         <div class="pannello">
           <fieldset class="campo">

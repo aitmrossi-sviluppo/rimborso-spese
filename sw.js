@@ -1,8 +1,8 @@
 // Funzionamento offline: l'app e le librerie restano in cache dopo il primo uso.
-const VERSIONE = 'scontrini-v7';
+const VERSIONE = 'scontrini-v8';
 const GUSCIO = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/main.js', 'js/parse.js', 'js/db.js', 'js/ocr.js', 'js/icone.js', 'js/esporta.js', 'js/cambi.js', 'js/invii.js',
+  'js/main.js', 'js/parse.js', 'js/db.js', 'js/ocr.js', 'js/icone.js', 'js/esporta.js', 'js/cambi.js', 'js/invii.js', 'js/ia.js',
   'fonts/barlow-400-latin-ext.woff2', 'fonts/barlow-400-latin.woff2', 'fonts/barlow-500-latin-ext.woff2', 'fonts/barlow-500-latin.woff2', 'fonts/barlow-600-latin-ext.woff2', 'fonts/barlow-600-latin.woff2', 'fonts/barlow-700-latin-ext.woff2', 'fonts/barlow-700-latin.woff2', 'fonts/barlow-condensed-600-latin-ext.woff2', 'fonts/barlow-condensed-600-latin.woff2', 'fonts/barlow-condensed-700-latin-ext.woff2', 'fonts/barlow-condensed-700-latin.woff2',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'vendor/xlsx.mjs', 'vendor/fflate.js',

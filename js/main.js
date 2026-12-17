@@ -1,4 +1,5 @@
-import { CATEGORIE, unisciLetture, parseImporto } from './parse.js';
+import { CATEGORIE, unisciLetture, parseImporto, letturaAffidabile } from './parse.js';
+import { impostazioniIa, salvaImpostazioniIa, chiaveMascherata, provaChiave, leggiConIa, descriviErrore } from './ia.js';
 import { tutteLeVoci, salvaVoce, eliminaVoce, salvaFile, leggiFile, chiediPersistenza, leggiImpostazione, momentoModifica } from './db.js';
 import { leggiDocumento, preparaOcr } from './ocr.js';
 import { icona } from './icone.js';
@@ -345,7 +346,14 @@ async function elaboraCoda() {
       await salvaFile({ id: voce.id, immagine, originale: originale || undefined, nomeOriginale: file.name });
       if (stato.anteprime.has(voce.id)) { URL.revokeObjectURL(stato.anteprime.get(voce.id)); stato.anteprime.delete(voce.id); }
       voce.qualitaFoto = qualita?.problemi?.length ? qualita.problemi : null;
-      const scontrini = applicaLettura(voce, testo, testi);
+      let scontrini = unisciLetture(testi);
+      const ia = await forseConIa(voce, immagine, scontrini, p => {
+        stato.inLettura.set(voce.id, { valore: p, fase: 'ia' });
+        mostraCoda(indice, file.name, p);
+        aggiornaLetturaScheda(voce.id);
+      });
+      if (ia?.length) scontrini = ia;
+      applicaLettura(voce, testo, scontrini);
       voce.erroreLettura = null;
       await calcolaEuro(voce).catch(() => {});
       if (!rilettura && scontrini.length > 1) await separaScontrini(voce, scontrini.slice(1), { immagine, originale, nome: file.name });
@@ -363,9 +371,33 @@ async function elaboraCoda() {
   elaborando = false;
 }
 
-/** Compila solo i campi ancora vuoti: quello che la persona ha già scritto non si tocca. Restituisce gli scontrini letti. */
-function applicaLettura(voce, testo, testi = [testo]) {
-  const scontrini = unisciLetture(testi);
+/**
+ * Lettura con Claude quando c'è una chiave: sempre, o solo se la lettura locale non è affidabile.
+ * Se fallisce (rete, chiave, credito) restano i dati letti sul dispositivo e la scheda lo dice.
+ */
+async function forseConIa(voce, immagine, scontrini, onProgresso) {
+  voce.lettoDa = 'dispositivo'; voce.erroreIa = null;
+  const { chiave, modo } = await impostazioniIa();
+  if (!chiave || modo === 'spenta' || !immagine) return null;
+  if (modo === 'dubbi' && letturaAffidabile(scontrini)) return null;
+  if (!navigator.onLine) { voce.erroreIa = 'nessuna connessione a internet'; return null; }
+  let valore = 0.9; onProgresso(valore);
+  const timer = setInterval(() => onProgresso(valore = Math.min(0.99, valore + 0.01)), 400);
+  try {
+    const r = await leggiConIa(chiave, immagine, oggiIso());
+    if (!r.scontrini.length) return null;
+    voce.lettoDa = 'ia';
+    if (r.leggibile && r.scontrini.every(s => s.data && (s.importoEur ?? s.importoChf) != null)) voce.qualitaFoto = null;
+    return r.scontrini;
+  } catch (e) {
+    console.error(e);
+    voce.erroreIa = await descriviErrore(e);
+    return null;
+  } finally { clearInterval(timer); }
+}
+
+/** Compila solo i campi ancora vuoti: quello che la persona ha già scritto non si tocca. */
+function applicaLettura(voce, testo, scontrini) {
   compila(voce, scontrini[0] || {});
   voce.testoOcr = testo;
   return scontrini;
@@ -429,7 +461,7 @@ async function separaScontrini(prima, altri, { immagine, originale, nome }) {
       id: crypto.randomUUID(), creato: Date.now(),
       data: null, ragioneSociale: '', numeroDocumento: '', categoria: null, motivazione: '',
       importoEur: null, importoChf: null, inseritoDa: prima.inseritoDa, confermato: false, daConfermare: [],
-      haOriginale: !!originale, nomeOriginale: nome || '', testoOcr: prima.testoOcr, stessaFotoDi: prima.id
+      haOriginale: !!originale, nomeOriginale: nome || '', testoOcr: prima.testoOcr, stessaFotoDi: prima.id, lettoDa: prima.lettoDa
     };
     compila(voce, c);
     await salvaFile({ id: voce.id, immagine, originale: originale || undefined, nomeOriginale: nome });
@@ -716,6 +748,8 @@ function avvisoFoto(voce) {
 
 function notaLettura(voce) {
   const parti = [];
+  if (voce.lettoDa === 'ia' && !voce.confermato) parti.push('Letto con l\u2019intelligenza artificiale.');
+  if (voce.erroreIa && !voce.confermato) parti.push(`Lettura con l\u2019intelligenza artificiale non riuscita (${esc(voce.erroreIa)}): restano i dati letti sul dispositivo.`);
   const noto = voce.negozioNoto && stato.voci.find(v => v.id === voce.negozioNoto);
   if (noto) parti.push(`Negozio riconosciuto da uno scontrino già confermato: nome e categoria vengono da lì.`);
   if (voce.stessaFotoDi) parti.push('Nella stessa foto c\u2019erano più scontrini: questo è uno di quelli.');
@@ -751,7 +785,7 @@ function aggiornaLetturaScheda(id) {
     foto.appendChild(barra);
   }
   const pct = Math.round(l.valore * 100);
-  barra.querySelector('.lettura-testo').textContent = l.fase === 'attesa' ? 'In coda per la lettura…' : l.fase === 'lettura' ? 'Lettura dello scontrino…' : l.fase === 'rilettura' ? 'Rileggo con più attenzione…' : 'Preparo la lettura…';
+  barra.querySelector('.lettura-testo').textContent = l.fase === 'attesa' ? 'In coda per la lettura…' : l.fase === 'lettura' ? 'Lettura dello scontrino…' : l.fase === 'rilettura' ? 'Rileggo con più attenzione…' : l.fase === 'ia' ? 'Leggo con l\u2019intelligenza artificiale…' : 'Preparo la lettura…';
   barra.querySelector('.lettura-pct').textContent = l.fase === 'attesa' ? '' : pct + '%';
   barra.querySelector('.lettura-barra').style.width = pct + '%';
 }
@@ -855,7 +889,44 @@ function disegnaEsporta() {
   document.querySelectorAll('input[name="profilo"]').forEach(i => { i.checked = i.value === stato.profilo; });
   aggiornaNotaArchivio();
   disegnaInvii();
+  disegnaIa();
 }
+
+/* ---------------- Impostazioni della lettura con IA ---------------- */
+
+async function disegnaIa(messaggio) {
+  const { chiave, modo } = await impostazioniIa();
+  const input = $('#chiave-ia');
+  input.value = '';
+  input.placeholder = chiave ? `${chiaveMascherata(chiave)} (salvata)` : 'sk-ant-…';
+  document.querySelectorAll('input[name="modoIa"]').forEach(i => { i.checked = i.value === (chiave ? modo : 'spenta'); i.disabled = !chiave; });
+  $('#salva-ia').textContent = chiave ? 'Prova la chiave' : 'Salva e prova la chiave';
+  $('#rimuovi-ia').hidden = !chiave;
+  $('#stato-ia').textContent = messaggio ?? (chiave
+    ? { spenta: 'Chiave salvata, lettura con IA spenta.', dubbi: 'Attiva solo quando la lettura sul dispositivo è incerta.', sempre: 'Attiva per ogni foto.' }[modo]
+    : 'Nessuna chiave: si usa solo la lettura sul dispositivo.');
+}
+
+$('#salva-ia').addEventListener('click', async () => {
+  const nuova = $('#chiave-ia').value.trim();
+  const { chiave } = await impostazioniIa();
+  const daProvare = nuova || chiave;
+  if (!daProvare) { $('#stato-ia').textContent = 'Incolla prima la chiave API.'; $('#chiave-ia').focus(); return; }
+  const b = $('#salva-ia'); b.disabled = true;
+  $('#stato-ia').textContent = 'Provo la chiave e leggo uno scontrino di prova (costa circa un centesimo)…';
+  try {
+    const letto = await provaChiave(daProvare);
+    if (nuova) await salvaImpostazioniIa({ chiave: nuova });
+    await disegnaIa(letto === 12 ? 'Chiave valida: ho letto uno scontrino di prova (12,00 €). Salvata su questo dispositivo.' : 'Chiave valida e salvata, ma lo scontrino di prova non è stato letto bene: controlla i primi scontrini.');
+  } catch (e) {
+    await disegnaIa(`Chiave non salvata: ${await descriviErrore(e)}.`);
+  } finally { b.disabled = false; }
+});
+$('#rimuovi-ia').addEventListener('click', async () => {
+  await salvaImpostazioniIa({ chiave: '' });
+  await disegnaIa('Chiave rimossa da questo dispositivo.');
+});
+$('#modo-ia').addEventListener('change', async e => { await salvaImpostazioniIa({ modo: e.target.value }); disegnaIa(); });
 
 async function aggiornaNotaArchivio() {
   let testo = `${stato.voci.length} scontrini salvati su questo dispositivo.`;
