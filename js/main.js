@@ -1,4 +1,4 @@
-import { CATEGORIE, estraiCampi, parseImporto } from './parse.js';
+import { CATEGORIE, unisciLetture, parseImporto } from './parse.js';
 import { tutteLeVoci, salvaVoce, eliminaVoce, salvaFile, leggiFile, chiediPersistenza, leggiImpostazione } from './db.js';
 import { leggiDocumento, preparaOcr } from './ocr.js';
 import { icona } from './icone.js';
@@ -282,21 +282,22 @@ async function elaboraCoda() {
   if (elaborando) return;
   elaborando = true;
   while (stato.coda.length) {
-    const { voce, file } = stato.coda.shift();
+    const { voce, file, rilettura } = stato.coda.shift();
     const indice = stato.codaTotale - stato.coda.length;
     mostraCoda(indice, file.name, 0);
     try {
-      const { testo, immagine, originale } = await leggiDocumento(file, p => {
-        const valore = p.fase === 'lettura' ? 0.15 + p.valore * 0.85 : p.valore * 0.15;
+      const { testo, testi, immagine, originale } = await leggiDocumento(file, p => {
+        const valore = p.fase === 'lettura' || p.fase === 'rilettura' ? 0.15 + p.valore * 0.85 : p.valore * 0.15;
         stato.inLettura.set(voce.id, { valore, fase: p.fase });
         mostraCoda(indice, file.name, valore);
         aggiornaLetturaScheda(voce.id);
       });
       await salvaFile({ id: voce.id, immagine, originale: originale || undefined, nomeOriginale: file.name });
       if (stato.anteprime.has(voce.id)) { URL.revokeObjectURL(stato.anteprime.get(voce.id)); stato.anteprime.delete(voce.id); }
-      applicaLettura(voce, testo);
+      const scontrini = applicaLettura(voce, testo, testi);
       voce.erroreLettura = null;
       await calcolaEuro(voce).catch(() => {});
+      if (!rilettura && scontrini.length > 1) await separaScontrini(voce, scontrini.slice(1), { immagine, originale, nome: file.name });
     } catch (err) {
       console.error(err);
       voce.erroreLettura = 'Non sono riuscito a leggere il documento. Compila i campi a mano oppure tocca «Rileggi».';
@@ -311,10 +312,16 @@ async function elaboraCoda() {
   elaborando = false;
 }
 
-/** Compila solo i campi ancora vuoti: quello che la persona ha già scritto non si tocca. */
-function applicaLettura(voce, testo) {
-  const c = estraiCampi(testo);
+/** Compila solo i campi ancora vuoti: quello che la persona ha già scritto non si tocca. Restituisce gli scontrini letti. */
+function applicaLettura(voce, testo, testi = [testo]) {
+  const scontrini = unisciLetture(testi);
+  compila(voce, scontrini[0] || {});
   voce.testoOcr = testo;
+  return scontrini;
+}
+
+function compila(voce, c) {
+  voce.ricevutaPos = !!c.ricevutaPos;
   voce.daConfermare = voce.daConfermare || [];
   for (const k of CAMPI_TESTO) {
     const vuoto = voce[k] == null || voce[k] === '';
@@ -323,6 +330,41 @@ function applicaLettura(voce, testo) {
       if (!voce.daConfermare.includes(k)) voce.daConfermare.push(k);
     }
   }
+  voce.possibileDoppione = trovaDoppione(voce)?.id || null;
+}
+
+/** Stessa data e stesso importo di un altro scontrino: di solito la ricevuta della carta pinzata allo scontrino. */
+function trovaDoppione(voce) {
+  const imp = voce.importoEur ?? voce.importoChf;
+  if (!voce.data || imp == null) return null;
+  const parole = s => new Set(String(s || '').toLowerCase().match(/[a-zà-ÿ]{4,}/g) || []);
+  const mie = parole(voce.ragioneSociale);
+  return stato.voci.find(v => {
+    if (v.id === voce.id || v.data !== voce.data) return false;
+    const diff = Math.abs((v.importoEur ?? v.importoChf ?? -1) - imp);
+    if (diff < 0.005) return true;
+    // Ricevuta POS dello stesso negozio con un importo letto male di qualche centesimo.
+    return (voce.ricevutaPos || v.ricevutaPos) && diff <= 0.1 && [...parole(v.ragioneSociale)].some(p => mie.has(p));
+  }) || null;
+}
+
+/** Più scontrini nella stessa foto: uno scontrino a testa, con la stessa foto allegata. */
+async function separaScontrini(prima, altri, { immagine, originale, nome }) {
+  for (const c of altri) {
+    const voce = {
+      id: crypto.randomUUID(), creato: Date.now(),
+      data: null, ragioneSociale: '', numeroDocumento: '', categoria: null, motivazione: '',
+      importoEur: null, importoChf: null, inseritoDa: prima.inseritoDa, confermato: false, daConfermare: [],
+      haOriginale: !!originale, nomeOriginale: nome || '', testoOcr: prima.testoOcr, stessaFotoDi: prima.id
+    };
+    compila(voce, c);
+    await salvaFile({ id: voce.id, immagine, originale: originale || undefined, nomeOriginale: nome });
+    await calcolaEuro(voce).catch(() => {});
+    await salvaVoce(voce);
+    stato.voci.push(voce);
+  }
+  prima.stessaFotoDi = prima.id;
+  avvisa(`Nella foto c'erano ${altri.length + 1} scontrini: li ho separati. Controllali uno per uno.`);
 }
 
 function mostraCoda(i, nome, valore) {
@@ -577,8 +619,18 @@ function aggiornaMessaggioOcr(voce) {
     m.innerHTML = `<p class="messaggio-ocr">${esc(voce.erroreLettura)} <button type="button" class="bottone secondario bottone-mini" id="rileggi">Rileggi</button></p>`;
     $('#rileggi').addEventListener('click', () => rileggi(voce));
   } else if ((voce.daConfermare || []).length && !lettura) {
-    m.innerHTML = `<p class="messaggio-ocr">I campi in giallo sono stati letti dallo scontrino: confrontali con la foto, correggi se serve e conferma.</p>`;
+    m.innerHTML = `<p class="messaggio-ocr">I campi in giallo sono stati letti dallo scontrino: confrontali con la foto, correggi se serve e conferma.${notaLettura(voce)}</p>`;
+    m.querySelector('[data-apri]')?.addEventListener('click', e => vai(`#/scontrino/${e.currentTarget.dataset.apri}`));
   } else m.innerHTML = '';
+}
+
+function notaLettura(voce) {
+  const parti = [];
+  if (voce.stessaFotoDi) parti.push('Nella stessa foto c\u2019erano più scontrini: questo è uno di quelli.');
+  if (voce.ricevutaPos) parti.push('Sembra la ricevuta della carta (POS), non lo scontrino.');
+  const altro = voce.possibileDoppione && stato.voci.find(v => v.id === voce.possibileDoppione);
+  if (altro) parti.push(`C\u2019è già uno scontrino dello stesso giorno con un importo uguale o quasi (${esc(altro.ragioneSociale || 'senza nome')}): se è lo stesso acquisto, tienine uno solo. <button type="button" class="link" data-apri="${altro.id}">Apri l\u2019altro</button>`);
+  return parti.length ? '<br>' + parti.join(' ') : '';
 }
 
 async function rileggi(voce) {
@@ -588,7 +640,7 @@ async function rileggi(voce) {
   const file = sorgente instanceof File ? sorgente : new File([sorgente], voce.haOriginale ? 'scontrino.pdf' : 'scontrino.jpg', { type: sorgente.type });
   voce.erroreLettura = null; voce.inLettura = true;
   stato.inLettura.set(voce.id, { valore: 0, fase: 'attesa' });
-  stato.coda.push({ voce, file }); stato.codaTotale++;
+  stato.coda.push({ voce, file, rilettura: true }); stato.codaTotale++;
   aggiornaMessaggioOcr(voce); aggiornaLetturaScheda(voce.id);
   elaboraCoda();
 }
@@ -607,7 +659,7 @@ function aggiornaLetturaScheda(id) {
     foto.appendChild(barra);
   }
   const pct = Math.round(l.valore * 100);
-  barra.querySelector('.lettura-testo').textContent = l.fase === 'attesa' ? 'In coda per la lettura…' : l.fase === 'lettura' ? 'Lettura dello scontrino…' : 'Preparo la lettura…';
+  barra.querySelector('.lettura-testo').textContent = l.fase === 'attesa' ? 'In coda per la lettura…' : l.fase === 'lettura' ? 'Lettura dello scontrino…' : l.fase === 'rilettura' ? 'Rileggo con più attenzione…' : 'Preparo la lettura…';
   barra.querySelector('.lettura-pct').textContent = l.fase === 'attesa' ? '' : pct + '%';
   barra.querySelector('.lettura-barra').style.width = pct + '%';
 }
