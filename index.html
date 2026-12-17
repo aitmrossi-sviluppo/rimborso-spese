@@ -40,6 +40,10 @@
             <input type="file" class="input-carica-extra" accept="application/pdf,image/*" multiple hidden>
           </label>
         </div>
+        <div class="barra-invii" id="barra-invii" role="status" hidden>
+          <span id="barra-invii-testo"></span>
+          <button class="bottone secondario bottone-mini" type="button" id="barra-invii-bottone">Controlla</button>
+        </div>
         <ol class="elenco" id="elenco"></ol>
         <p class="zona-rilascio"><span class="ico-slot" data-icona="carica"></span>Trascina qui i PDF o le immagini degli scontrini già scansionati: finiscono in vaschetta e vengono letti uno dopo l'altro.</p>
         <div class="vuoto" id="elenco-vuoto" hidden>
@@ -48,7 +52,27 @@
         </div>
       </section>
 
-      <section class="vista" id="vista-esporta" aria-labelledby="titolo-esporta" hidden>
+      <section class="vista" id="vista-esporta" aria-label="Invia ed esporta" hidden>
+        <div id="sezione-invio">
+          <h2>Invia all'ufficio</h2>
+          <div class="pannello">
+            <p class="riepilogo-esporta" id="stato-invio"></p>
+            <button class="bottone primario" type="button" id="bottone-invia"></button>
+            <p class="nota">Si apre il menu Condividi: scegli <strong>OneDrive</strong> e salva sempre nella stessa cartella, per esempio <strong>Nota spese › Invii</strong>. Sul PC dell'ufficio l'app li importa da sola. Partono solo gli scontrini nuovi o modificati dall'ultimo invio. <button class="link" type="button" id="reinvia-tutto">Reinvia tutto</button></p>
+          </div>
+        </div>
+
+        <div id="sezione-ricevi" hidden>
+          <h2>Ricevi dal telefono</h2>
+          <div class="pannello">
+            <p id="stato-ricevi"></p>
+            <div class="riga-bottoni">
+              <button class="bottone secondario" type="button" id="bottone-cartella"></button>
+              <button class="bottone secondario" type="button" id="bottone-controlla" hidden></button>
+            </div>
+          </div>
+        </div>
+
         <h2 id="titolo-esporta">Esporta la nota spese</h2>
         <form class="pannello" id="form-esporta">
           <fieldset class="campo">
@@ -83,7 +107,7 @@
 
         <h2>Unisci da un altro dispositivo</h2>
         <div class="pannello">
-          <p>Carica un file <strong>.xlsx</strong> o <strong>.zip</strong> esportato da quest'app (per esempio dal telefono del titolare). Gli scontrini già presenti vengono aggiornati, i nuovi aggiunti.</p>
+          <p>Carica a mano un file <strong>.xlsx</strong> o <strong>.zip</strong> esportato o inviato da quest'app (per esempio dal telefono del titolare). Gli scontrini già presenti vengono aggiornati, i nuovi aggiunti.</p>
           <label class="bottone secondario">
             <span class="ico-slot" data-icona="importa"></span>Scegli file da unire
             <input type="file" id="input-importa" accept=".xlsx,.zip,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>

@@ -1,8 +1,9 @@
 // Archivio locale su IndexedDB: le voci e i file (foto, PDF) in due store separati,
-// così l'elenco si carica senza leggere le immagini.
+// così l'elenco si carica senza leggere le immagini. «eliminati» ricorda le cancellazioni
+// (per inviarle all'altra postazione), «impostazioni» la cartella degli invii e cosa è già stato importato.
 
 const NOME = 'scontrini';
-const VERSIONE = 1;
+const VERSIONE = 2;
 let dbPromise;
 
 function apri() {
@@ -16,6 +17,8 @@ function apri() {
           s.createIndex('data', 'data');
         }
         if (!db.objectStoreNames.contains('file')) db.createObjectStore('file', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('eliminati')) db.createObjectStore('eliminati', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('impostazioni')) db.createObjectStore('impostazioni');
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -46,15 +49,21 @@ export async function leggiVoce(id) {
   return req2p(db.transaction('voci').objectStore('voci').get(id));
 }
 
-export function salvaVoce(voce) {
+/** Momento dell'ultima modifica: decide quale versione vince quando le due postazioni si scambiano i dati. */
+export const momentoModifica = v => v?.modificato || v?.creato || 0;
+
+/** Salva la voce e ne aggiorna il momento di modifica; con { timbro: false } lo lascia com'è (voci arrivate da un'altra postazione). */
+export function salvaVoce(voce, { timbro = true } = {}) {
+  if (timbro) voce.modificato = Math.max(Date.now(), momentoModifica(voce) + 1);
   return esegui('voci', 'readwrite', s => { s.put(voce); });
 }
 
-export function eliminaVoce(id) {
+export function eliminaVoce(id, quando = Date.now()) {
   return apri().then(db => new Promise((resolve, reject) => {
-    const tx = db.transaction(['voci', 'file'], 'readwrite');
+    const tx = db.transaction(['voci', 'file', 'eliminati'], 'readwrite');
     tx.objectStore('voci').delete(id);
     tx.objectStore('file').delete(id);
+    tx.objectStore('eliminati').put({ id, quando });
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   }));
@@ -68,6 +77,29 @@ export function salvaFile(file) {
 export async function leggiFile(id) {
   const db = await apri();
   return req2p(db.transaction('file').objectStore('file').get(id));
+}
+
+export async function tuttiGliEliminati() {
+  const db = await apri();
+  return req2p(db.transaction('eliminati').objectStore('eliminati').getAll());
+}
+
+export async function leggiEliminato(id) {
+  const db = await apri();
+  return req2p(db.transaction('eliminati').objectStore('eliminati').get(id));
+}
+
+export function segnaEliminato(id, quando) {
+  return esegui('eliminati', 'readwrite', s => { s.put({ id, quando }); });
+}
+
+export async function leggiImpostazione(chiave) {
+  const db = await apri();
+  return req2p(db.transaction('impostazioni').objectStore('impostazioni').get(chiave));
+}
+
+export function salvaImpostazione(chiave, valore) {
+  return esegui('impostazioni', 'readwrite', s => { s.put(valore, chiave); });
 }
 
 export async function chiediPersistenza() {

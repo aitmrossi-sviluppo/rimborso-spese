@@ -130,23 +130,7 @@ export async function creaEsportazione(voci, { titolo, conFile }) {
   return new File([zip], `NotaSpese_${titolo}.zip`, { type: 'application/zip' });
 }
 
-/** Condivide il file (es. verso OneDrive su Android); se non si può, lo scarica. */
-export async function condividiOScarica(file) {
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: file.name });
-      return 'condiviso';
-    } catch (e) {
-      if (e.name === 'AbortError') return 'annullato';
-    }
-  }
-  const url = URL.createObjectURL(file);
-  const a = document.createElement('a');
-  a.href = url; a.download = file.name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  return 'scaricato';
-}
+export { condividiOScarica } from './invii.js';
 
 function isoDaCella(v) {
   if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;

@@ -170,12 +170,13 @@ strong { font-weight: 700; }
 /* ---------- Contenuto ---------- */
 
 .contenuto { padding: 22px 12px calc(var(--nav) + var(--basso) + 100px); }
-.vista > h2, .barra-strumenti h2 {
+.vista > h2, .vista > div > h2, .barra-strumenti h2 {
   font-family: var(--condensato); font-weight: 700; font-size: 23px;
   letter-spacing: .03em; text-transform: uppercase;
 }
-.vista > h2 { margin: 30px 4px 10px; }
-.vista > h2:first-child { margin-top: 0; }
+.vista > h2, .vista > div > h2 { margin: 30px 4px 10px; }
+.vista > h2:first-child, .vista > div:first-child > h2 { margin-top: 0; }
+#sezione-invio[hidden] + #sezione-ricevi:not([hidden]) > h2, #sezione-invio[hidden] + #sezione-ricevi[hidden] + h2 { margin-top: 0; }
 .barra-strumenti { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 2px 8px; min-height: 40px; }
 .barra-strumenti h2 { flex: 1; }
 .filtro-attivo {
@@ -322,6 +323,16 @@ strong { font-weight: 700; }
 .riepilogo-esporta { font-weight: 700; }
 .avviso { background: var(--foglio-2); border: 2px solid var(--linea-forte); color: var(--inchiostro); border-radius: var(--r-piccolo); padding: 10px 12px; font-size: 15px; }
 .nota { font-size: 14px; color: var(--inchiostro-2); }
+.link { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--dorso); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.riga-bottoni { display: flex; flex-wrap: wrap; gap: 10px; }
+.barra-invii {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0 0 12px; padding: 10px 12px 10px 14px;
+  background: var(--dorso-tenue); color: var(--dorso-scuro); border-radius: var(--r-piccolo);
+  font-size: 15px; font-weight: 600;
+}
+.barra-invii[hidden] { display: none; }
+.barra-invii .bottone-mini { margin-left: 0; flex: none; }
 
 /* ---------- Bottoni ---------- */
 

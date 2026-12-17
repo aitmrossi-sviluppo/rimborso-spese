@@ -1,5 +1,5 @@
 import { CATEGORIE, estraiCampi, parseImporto } from './parse.js';
-import { tutteLeVoci, salvaVoce, eliminaVoce, salvaFile, leggiFile, chiediPersistenza } from './db.js';
+import { tutteLeVoci, salvaVoce, eliminaVoce, salvaFile, leggiFile, chiediPersistenza, leggiImpostazione } from './db.js';
 import { leggiDocumento, preparaOcr } from './ocr.js';
 import { icona } from './icone.js';
 import { cambioBce, daFranchi } from './cambi.js';
@@ -54,6 +54,7 @@ async function avvia() {
   if (!localStorage.getItem('ocrPronto')) {
     setTimeout(() => { preparaOcr(); localStorage.setItem('ocrPronto', '1'); }, 2500);
   }
+  controllaInvii();
 }
 
 document.querySelectorAll('.avvio-scelta').forEach(b => b.addEventListener('click', () => {
@@ -702,6 +703,7 @@ function disegnaEsporta() {
   b.innerHTML = `${icona('esporta')}${conFile ? 'Crea ZIP e condividi' : 'Crea Excel e condividi'}`;
   document.querySelectorAll('input[name="profilo"]').forEach(i => { i.checked = i.value === stato.profilo; });
   aggiornaNotaArchivio();
+  disegnaInvii();
 }
 
 async function aggiornaNotaArchivio() {
@@ -737,6 +739,14 @@ $('#input-importa').addEventListener('change', async e => {
   e.target.value = '';
   if (!file) return;
   try {
+    const inv = await moduloInvii();
+    const pacchetto = await inv.leggiPacchetto(file);
+    if (pacchetto) {
+      const esito = await inv.applicaPacchetto(pacchetto);
+      avvisa(esito.proprio ? 'Questo invio è partito da questo dispositivo: niente da unire.' : testoArrivi(esito) || 'Niente di nuovo in questo invio.');
+      await ricaricaVoci();
+      return;
+    }
     const { leggiImportazione } = await import('./esporta.js');
     const righe = await leggiImportazione(file);
     let nuovi = 0, aggiornati = 0;
@@ -754,7 +764,144 @@ $('#input-importa').addEventListener('change', async e => {
   }
 });
 
-$('#scelta-profilo').addEventListener('change', e => { impostaProfilo(e.target.value); avvisa(`Questo dispositivo è di: ${e.target.value}.`); });
+$('#scelta-profilo').addEventListener('change', e => { impostaProfilo(e.target.value); avvisa(`Questo dispositivo è di: ${e.target.value}.`); disegnaInvii(); });
+
+/* ---------------- Invio all'ufficio e ricezione dal telefono ---------------- */
+
+const moduloInvii = () => import('./invii.js');
+const fmtQuando = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const plurale = (n, uno, molti) => `${n} ${n === 1 ? uno : molti}`;
+
+function testoArrivi({ nuovi, aggiornati, eliminati, profilo, profili }) {
+  const parti = [];
+  if (nuovi) parti.push(plurale(nuovi, 'nuovo', 'nuovi'));
+  if (aggiornati) parti.push(plurale(aggiornati, 'aggiornato', 'aggiornati'));
+  if (eliminati) parti.push(plurale(eliminati, 'cancellato', 'cancellati'));
+  if (!parti.length) return '';
+  const da = (profili || [profilo]).filter(Boolean).join(' e ');
+  return `Scontrini arrivati${da ? ' da ' + da : ''}: ${parti.join(', ')}.`;
+}
+
+/** Ricarica l'archivio e ridisegna la vista aperta senza spostare la pagina. */
+async function ricaricaVoci() {
+  stato.voci = await tutteLeVoci();
+  disegnaCartello();
+  if (!$('#vista-elenco').hidden) disegnaElenco();
+  if (!$('#vista-esporta').hidden) disegnaEsporta();
+}
+
+async function disegnaInvii() {
+  const inv = await moduloInvii();
+  const conInvio = stato.profilo !== 'Amministrativa';
+  $('#sezione-invio').hidden = !conInvio;
+  if (conInvio) {
+    const { voci, eliminati } = await inv.daInviare();
+    const n = voci.length, e = eliminati.length, ultimo = inv.ultimoInvio();
+    const quando = ultimo ? ` Ultimo invio: ${fmtQuando.format(ultimo)}.` : '';
+    const cosa = [n && plurale(n, 'scontrino nuovo o modificato', 'scontrini nuovi o modificati'), e && plurale(e, 'cancellazione', 'cancellazioni')].filter(Boolean).join(' e ');
+    $('#stato-invio').textContent = cosa ? `Da inviare: ${cosa}.${quando}` : `Niente di nuovo da inviare.${quando}`;
+    const b = $('#bottone-invia');
+    if (!b.dataset.occupato) { b.disabled = !cosa; b.innerHTML = `${icona('invia')}Invia all'ufficio`; }
+    $('#reinvia-tutto').hidden = !ultimo;
+  }
+  const conRicezione = inv.cartellaSupportata();
+  $('#sezione-ricevi').hidden = !conRicezione;
+  if (!conRicezione) return;
+  const cartella = await inv.cartellaCollegata();
+  const bc = $('#bottone-cartella'), bk = $('#bottone-controlla');
+  if (!cartella) {
+    $('#stato-ricevi').textContent = 'Scegli la cartella di OneDrive, sincronizzata su questo PC, in cui il telefono salva gli invii (per esempio Nota spese › Invii). L\'app la controlla da sola quando la apri e ogni pochi minuti.';
+    bc.innerHTML = `${icona('cartella')}Scegli la cartella`;
+    bk.hidden = true;
+    return;
+  }
+  const permesso = await inv.permessoCartella(cartella);
+  const ultimo = await leggiImpostazione('ultimoControllo');
+  $('#stato-ricevi').textContent = `Cartella collegata: «${cartella.name}».` + (permesso === 'granted'
+    ? (ultimo ? ` Ultimo controllo: ${fmtQuando.format(ultimo)}.` : '')
+    : ' Il browser chiede di nuovo il permesso di leggerla: tocca «Controlla ora».');
+  bc.innerHTML = `${icona('cartella')}Cambia cartella`;
+  bk.hidden = false;
+  bk.innerHTML = `${icona('importa')}Controlla ora`;
+}
+
+function barraInvii(testo) {
+  const barra = $('#barra-invii');
+  barra.hidden = !testo;
+  if (testo) $('#barra-invii-testo').textContent = testo;
+}
+
+let controlloInCorso = false;
+/** Importa i pacchetti nuovi dalla cartella collegata. Senza permesso mostra la barra sopra l'elenco. */
+async function controllaInvii({ chiedi = false, silenzioso = true } = {}) {
+  if (controlloInCorso) return;
+  const inv = await moduloInvii();
+  if (!inv.cartellaSupportata()) return;
+  const cartella = await inv.cartellaCollegata();
+  if (!cartella) return;
+  controlloInCorso = true;
+  try {
+    const permesso = await inv.permessoCartella(cartella, chiedi);
+    if (permesso !== 'granted') {
+      barraInvii('Per ricevere gli scontrini dal telefono il browser chiede di nuovo il permesso di leggere la cartella degli invii.');
+      if (!silenzioso) avvisa('Permesso non concesso: la cartella degli invii non è stata letta.');
+      return;
+    }
+    barraInvii('');
+    const esito = await inv.controllaCartella(cartella);
+    const testo = testoArrivi(esito);
+    if (testo) { await ricaricaVoci(); avvisa(testo); }
+    else if (esito.errori.length && !silenzioso) avvisa('Un invio non si è potuto leggere (forse OneDrive lo sta ancora scaricando): riprovo al prossimo controllo.');
+    else if (!silenzioso) avvisa('Nessun invio nuovo.');
+  } catch (err) {
+    console.error(err);
+    if (!silenzioso) avvisa('Non riesco a leggere la cartella degli invii: ' + (err.message || 'errore sconosciuto'));
+  } finally {
+    controlloInCorso = false;
+    if (!$('#vista-esporta').hidden) disegnaInvii();
+  }
+}
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') controllaInvii(); });
+setInterval(() => { if (document.visibilityState === 'visible') controllaInvii(); }, 3 * 60 * 1000);
+$('#barra-invii-bottone').addEventListener('click', () => controllaInvii({ chiedi: true, silenzioso: false }));
+$('#bottone-controlla').addEventListener('click', () => controllaInvii({ chiedi: true, silenzioso: false }));
+
+$('#bottone-cartella').addEventListener('click', async () => {
+  const inv = await moduloInvii();
+  try { await inv.scegliCartella(); }
+  catch (err) { if (err.name !== 'AbortError') avvisa('Cartella non collegata: ' + (err.message || 'errore sconosciuto')); return; }
+  await disegnaInvii();
+  controllaInvii({ silenzioso: false });
+});
+
+$('#bottone-invia').addEventListener('click', async () => {
+  const b = $('#bottone-invia');
+  b.disabled = true; b.dataset.occupato = '1'; b.textContent = 'Preparo il pacchetto…';
+  try {
+    const inv = await moduloInvii();
+    const pacchetto = await inv.creaPacchetto(stato.profilo);
+    if (!pacchetto) { avvisa('Niente di nuovo da inviare.'); return; }
+    const esito = await inv.condividiOScarica(pacchetto.file);
+    const cosa = plurale(pacchetto.quanti, 'scontrino', 'scontrini') + (pacchetto.eliminati ? ` e ${plurale(pacchetto.eliminati, 'cancellazione', 'cancellazioni')}` : '');
+    if (esito === 'annullato') { avvisa('Invio annullato: gli scontrini restano da inviare.'); return; }
+    inv.segnaInviato(pacchetto.momento);
+    avvisa(esito === 'condiviso' ? `Inviati ${cosa}.` : `Pacchetto scaricato (${cosa}): salvalo nella cartella degli invii su OneDrive.`);
+  } catch (err) {
+    console.error(err);
+    avvisa('Invio non riuscito: ' + (err.message || 'errore sconosciuto'));
+  } finally {
+    delete b.dataset.occupato;
+    disegnaInvii();
+  }
+});
+
+$('#reinvia-tutto').addEventListener('click', async () => {
+  (await moduloInvii()).reinviaTutto();
+  await disegnaInvii();
+  avvisa('Al prossimo invio partono tutti gli scontrini di questo dispositivo.');
+});
+
 
 /* ---------------- Avviso rapido ---------------- */
 
