@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#23415F">
+  <meta name="color-scheme" content="light">
+  <title>Scontrini</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="preload" href="fonts/barlow-500-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/barlow-condensed-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="cartello" id="cartello" aria-label="Riepilogo del mese">
+      <div class="dorso">
+        <div class="cartello-testa">
+          <h1 class="mese"><span class="vh">Nota spese di </span><span id="mese-titolo" aria-live="polite">—</span></h1>
+          <button class="mese-freccia" id="mese-prec" type="button" aria-label="Mese precedente"></button>
+          <button class="mese-freccia" id="mese-succ" type="button" aria-label="Mese successivo"></button>
+        </div>
+        <p class="cartello-totale" id="cartello-totale"></p>
+        <span class="anelli" aria-hidden="true"><i></i><i></i></span>
+      </div>
+      <ul class="cartello-righe" id="cartello-righe" aria-label="Totali per categoria: tocca per filtrare"></ul>
+      <p class="cartello-vuoto" id="cartello-vuoto" hidden>Nessuna spesa in questo mese: i separatori compaiono con il primo scontrino.</p>
+    </header>
+
+    <main class="contenuto" id="contenuto">
+      <section class="vista" id="vista-elenco" aria-labelledby="titolo-elenco">
+        <div class="barra-strumenti">
+          <h2 id="titolo-elenco">Scontrini del mese</h2>
+          <button class="filtro-attivo" id="filtro-attivo" type="button" hidden></button>
+          <label class="carica-barra">
+            <span class="ico-slot" data-icona="carica"></span>Carica PDF
+            <input type="file" class="input-carica-extra" accept="application/pdf,image/*" multiple hidden>
+          </label>
+        </div>
+        <ol class="elenco" id="elenco"></ol>
+        <p class="zona-rilascio"><span class="ico-slot" data-icona="carica"></span>Trascina qui i PDF o le immagini degli scontrini già scansionati: finiscono in vaschetta e vengono letti uno dopo l'altro.</p>
+        <div class="vuoto" id="elenco-vuoto" hidden>
+          <p class="vuoto-titolo">Nessuno scontrino qui.</p>
+          <p>Fotografa uno scontrino con <strong>Scatta</strong> oppure carica PDF e immagini già scansionati.</p>
+        </div>
+      </section>
+
+      <section class="vista" id="vista-esporta" aria-labelledby="titolo-esporta" hidden>
+        <h2 id="titolo-esporta">Esporta la nota spese</h2>
+        <form class="pannello" id="form-esporta">
+          <fieldset class="campo">
+            <legend>Periodo</legend>
+            <div class="segmenti" role="radiogroup">
+              <label><input type="radio" name="periodo" value="mese" checked><span id="etichetta-mese">Mese</span></label>
+              <label><input type="radio" name="periodo" value="anno"><span id="etichetta-anno">Anno</span></label>
+              <label><input type="radio" name="periodo" value="intervallo"><span>Dal… al…</span></label>
+            </div>
+            <div class="intervallo" id="intervallo" hidden>
+              <label>Dal <input type="date" name="dal"></label>
+              <label>Al <input type="date" name="al"></label>
+            </div>
+          </fieldset>
+          <fieldset class="campo">
+            <legend>Inseriti da</legend>
+            <div class="segmenti" role="radiogroup">
+              <label><input type="radio" name="chi" value="" checked><span>Tutti</span></label>
+              <label><input type="radio" name="chi" value="Titolare"><span>Titolare</span></label>
+              <label><input type="radio" name="chi" value="Amministrativa"><span>Amministrativa</span></label>
+            </div>
+          </fieldset>
+          <label class="spunta">
+            <input type="checkbox" name="confile">
+            <span><strong>Includi foto e PDF</strong> in un unico file ZIP, con i nomi richiamati nella colonna File dell'Excel.</span>
+          </label>
+          <p class="riepilogo-esporta" id="riepilogo-esporta"></p>
+          <p class="avviso" id="avviso-esporta" hidden></p>
+          <button class="bottone primario" type="submit" id="bottone-esporta"></button>
+          <p class="nota">Su Android si apre il menu Condividi: scegli <strong>OneDrive</strong> e salva nella cartella delle note spese. Dal PC lo apri con Excel. Se la condivisione non è disponibile il file viene scaricato.</p>
+        </form>
+
+        <h2>Unisci da un altro dispositivo</h2>
+        <div class="pannello">
+          <p>Carica un file <strong>.xlsx</strong> o <strong>.zip</strong> esportato da quest'app (per esempio dal telefono del titolare). Gli scontrini già presenti vengono aggiornati, i nuovi aggiunti.</p>
+          <label class="bottone secondario">
+            <span class="ico-slot" data-icona="importa"></span>Scegli file da unire
+            <input type="file" id="input-importa" accept=".xlsx,.zip,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+          </label>
+        </div>
+
+        <h2>Questo dispositivo</h2>
+        <div class="pannello">
+          <fieldset class="campo">
+            <legend>Chi lo usa</legend>
+            <div class="segmenti" role="radiogroup" id="scelta-profilo">
+              <label><input type="radio" name="profilo" value="Titolare"><span>Titolare</span></label>
+              <label><input type="radio" name="profilo" value="Amministrativa"><span>Amministrativa</span></label>
+            </div>
+          </fieldset>
+          <p class="nota" id="nota-archivio"></p>
+        </div>
+      </section>
+
+      <section class="vista scheda" id="vista-scheda" aria-labelledby="titolo-scheda" hidden></section>
+    </main>
+
+    <nav class="navigazione" id="navigazione" aria-label="Sezioni">
+      <a href="#/" data-vista="elenco"><span class="ico-slot" data-icona="elenco"></span>Scontrini</a>
+      <a href="#/esporta" data-vista="esporta"><span class="ico-slot" data-icona="esporta"></span>Esporta</a>
+    </nav>
+
+    <div class="azioni" id="azioni">
+      <label class="bottone-carica" title="Carica PDF o immagini">
+        <span class="ico-slot" data-icona="carica"></span><span class="testo-carica">Carica PDF o foto</span>
+        <input type="file" id="input-carica" accept="application/pdf,image/*" multiple hidden>
+      </label>
+      <label class="bottone-scatta">
+        <span class="ico-slot" data-icona="fotocamera"></span>Scatta
+        <input type="file" id="input-scatta" accept="image/*" capture="environment" hidden>
+      </label>
+    </div>
+
+    <div class="coda" id="coda" hidden role="status" aria-live="polite">
+      <div class="coda-testo" id="coda-testo"></div>
+      <div class="coda-barra"><span id="coda-progresso"></span></div>
+    </div>
+  </div>
+
+  <div class="trascina" id="trascina" hidden>
+    <div class="trascina-cartello"><span class="ico-slot" data-icona="carica"></span>Rilascia qui: vanno in vaschetta</div>
+  </div>
+
+  <div class="avvio" id="avvio" hidden>
+    <div class="avvio-cartello">
+      <div class="dorso">
+        <h1>Scontrini</h1>
+        <p>Chi usa questo dispositivo? Il nome finisce nella colonna «Inserito da» dell'Excel.</p>
+        <div class="avvio-scelte">
+          <button type="button" class="bottone avvio-scelta" data-profilo="Titolare"><span class="ico-slot" data-icona="persona"></span>Titolare</button>
+          <button type="button" class="bottone avvio-scelta" data-profilo="Amministrativa"><span class="ico-slot" data-icona="persona"></span>Amministrativa</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foto-grande" id="foto-grande" hidden>
+    <button class="foto-chiudi" type="button" id="foto-chiudi" aria-label="Chiudi foto"></button>
+  </div>
+
+  <div class="avviso-rapido" id="avviso-rapido" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
