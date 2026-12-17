@@ -76,6 +76,7 @@ function instrada() {
   const h = location.hash.replace(/^#\/?/, '');
   const [vista, id] = h.split('/');
   const scheda = vista === 'scontrino' && id;
+  if (stato.bozza && stato.bozza.id !== id) stato.bozza = null; // bozza a mano lasciata vuota: si scarta
   document.body.classList.toggle('in-scheda', !!scheda);
   document.body.dataset.vista = vista || 'elenco';
   $('#vista-elenco').hidden = vista !== '' && vista !== undefined;
@@ -233,6 +234,44 @@ $('#filtro-attivo').addEventListener('click', () => { stato.filtro = null; diseg
 /* ---------------- Acquisizione: fotocamera, file, trascinamento ---------------- */
 
 $('#input-scatta').addEventListener('click', () => preparaOcr());
+$('#bottone-mano').addEventListener('click', nuovoAMano);
+
+/** Scontrino scritto a mano: resta una bozza finché non si scrive qualcosa, poi si salva come gli altri. */
+function nuovoAMano() {
+  stato.bozza = {
+    id: crypto.randomUUID(), creato: Date.now(),
+    data: oggiIso(), ragioneSociale: '', numeroDocumento: '', categoria: null, motivazione: '',
+    importoEur: null, importoChf: null, inseritoDa: stato.profilo || '',
+    confermato: false, daConfermare: [], haOriginale: false, senzaFoto: true, nomeOriginale: '',
+    dataPredefinita: true // la data di oggi è solo una proposta: la foto aggiunta dopo può correggerla
+  };
+  stato.mese = meseDi(oggiIso());
+  vai(`#/scontrino/${stato.bozza.id}`);
+}
+
+function promuovi(voce) {
+  if (stato.bozza !== voce) return;
+  stato.voci.push(voce);
+  stato.bozza = null;
+}
+
+/** Foto o PDF aggiunti dopo a uno scontrino scritto a mano: si legge e si compilano solo i campi vuoti. */
+async function aggiungiFoto(voce, file) {
+  promuovi(voce);
+  clearTimeout(salvataggioRitardato);
+  const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  if (voce.dataPredefinita) voce.data = null;
+  delete voce.dataPredefinita;
+  Object.assign(voce, { senzaFoto: false, haOriginale: pdf, nomeOriginale: file.name || '', inLettura: true, erroreLettura: null });
+  if (!pdf) stato.anteprime.set(voce.id, URL.createObjectURL(file));
+  await salvaFile(pdf ? { id: voce.id, originale: file } : { id: voce.id, immagine: file });
+  await salvaVoce(voce);
+  stato.inLettura.set(voce.id, { valore: 0, fase: 'attesa' });
+  stato.coda.push({ voce, file, rilettura: true }); stato.codaTotale++;
+  await mostraFoto(voce);
+  aggiornaLetturaScheda(voce.id);
+  elaboraCoda();
+}
 $('#input-scatta').addEventListener('change', e => { acquisisci([...e.target.files], true); e.target.value = ''; });
 document.querySelectorAll('#input-carica, .input-carica-extra').forEach(i => i.addEventListener('change', e => { acquisisci([...e.target.files], e.target.files.length === 1); e.target.value = ''; }));
 
@@ -389,7 +428,7 @@ let salvataggioRitardato;
 const salvaPresto = voce => { clearTimeout(salvataggioRitardato); salvataggioRitardato = setTimeout(() => salvaVoce(voce), 400); };
 
 async function disegnaScheda(id) {
-  const voce = stato.voci.find(v => v.id === id);
+  const voce = stato.voci.find(v => v.id === id) || (stato.bozza?.id === id ? stato.bozza : null);
   const el = $('#vista-scheda');
   if (!voce) { el.innerHTML = `<div class="scheda-form"><p>Scontrino non trovato.</p><a class="bottone secondario" href="#/">Torna all'elenco</a></div>`; return; }
   const numeri = numeriDelMese(stato.voci.filter(v => meseDi(dataVoce(v)) === meseDi(dataVoce(voce))));
@@ -401,7 +440,7 @@ async function disegnaScheda(id) {
   el.innerHTML = `
     <div class="scheda-testa">
       <a class="bottone-icona" href="#/" aria-label="Torna all'elenco">${icona('indietro')}</a>
-      <h2 id="titolo-scheda"><span class="protocollo${voce.confermato ? '' : ' in-vaschetta'}">${n}</span>Scontrino</h2>
+      <h2 id="titolo-scheda">${n != null ? `<span class="protocollo${voce.confermato ? '' : ' in-vaschetta'}">${n}</span>Scontrino` : 'Nuovo scontrino'}</h2>
       <button class="bottone-icona" type="button" id="elimina" aria-label="Elimina scontrino">${icona('cestino')}</button>
     </div>
     <div class="foto" id="foto"><div class="foto-pdf">${icona('fotocamera')}<span>Caricamento…</span></div></div>
@@ -471,16 +510,18 @@ async function disegnaScheda(id) {
   aggiornaLetturaScheda(voce.id);
   mostraFoto(voce);
   aggiornaConversione(voce);
+  if (stato.bozza === voce) $('#f-rs').focus();
 
   const form = $('#form-scheda');
   form.addEventListener('input', e => {
     const k = e.target.name;
     if (!k) return;
     if (k === 'importoEur' || k === 'importoChf') voce[k] = e.target.value.trim() ? parseImporto(e.target.value) : null;
-    else if (k === 'data') voce.data = e.target.value || null;
+    else if (k === 'data') { voce.data = e.target.value || null; delete voce.dataPredefinita; }
     else voce[k] = e.target.value;
     if (k === 'origineEur' && voce.origineEur === 'carta') { voce.cambio = null; if (voce.importoEur != null) { voce.importoEur = null; $('#f-eur').value = ''; } $('#f-eur').focus(); }
     if (k === 'importoEur' && voce.importoChf != null && voce.origineEur === 'carta') voce.cambio = null;
+    promuovi(voce);
     togliVerifica(voce, k);
     if (k === 'importoChf' || k === 'data' || k === 'origineEur') aggiornaConversione(voce);
     salvaPresto(voce);
@@ -509,9 +550,11 @@ async function disegnaScheda(id) {
       return;
     }
     clearTimeout(salvataggioRitardato);
+    promuovi(voce);
     const prima = totali(stato.voci.filter(v => v.id !== voce.id && v.categoria === voce.categoria && meseDi(dataVoce(v)) === meseDi(voce.data)));
     voce.confermato = true;
     voce.daConfermare = [];
+    delete voce.dataPredefinita;
     await salvaVoce(voce);
     stato.mese = meseDi(voce.data);
     stato.filtro = null;
@@ -530,6 +573,7 @@ async function disegnaScheda(id) {
   $('#elimina-annulla').addEventListener('click', () => modoElimina(false));
   $('#elimina-conferma').addEventListener('click', async () => {
     clearTimeout(salvataggioRitardato);
+    if (stato.bozza === voce) { stato.bozza = null; vai('#/'); return; }
     stato.coda = stato.coda.filter(c => c.voce.id !== voce.id);
     await eliminaVoce(voce.id);
     stato.voci = stato.voci.filter(v => v.id !== voce.id);
@@ -693,6 +737,13 @@ async function mostraFoto(voce) {
   urlFoto.forEach(u => URL.revokeObjectURL(u)); urlFoto = [];
   let src = stato.anteprime.get(voce.id);
   const f = await leggiFile(voce.id);
+  foto.classList.toggle('senza', !!voce.senzaFoto && !f);
+  if (voce.senzaFoto && !f) {
+    foto.innerHTML = `<div class="foto-vuota">${icona('penna')}<span>Inserito a mano, senza foto.</span>
+      <label class="bottone secondario bottone-mini">${icona('fotocamera')}Aggiungi foto o PDF<input type="file" accept="image/*,application/pdf" hidden></label></div>`;
+    foto.querySelector('input').addEventListener('change', e => { const file = e.target.files[0]; if (file) aggiungiFoto(voce, file); });
+    return;
+  }
   if (!src && f?.immagine) { src = URL.createObjectURL(f.immagine); urlFoto.push(src); }
   let pdfUrl = null;
   if (f?.originale) { pdfUrl = URL.createObjectURL(f.originale); urlFoto.push(pdfUrl); }

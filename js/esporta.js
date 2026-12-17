@@ -53,7 +53,7 @@ function costruisciCartella(voci, numeri, conFile) {
       v.cambio && origineDa(v) === 'bce' ? v.cambio.tasso : null, v.cambio && origineDa(v) === 'bce' ? dataExcel(v.cambio.data) : null,
       v.importoEur == null && v.importoChf != null ? 'Da convertire' : ORIGINI[origineDa(v)], v.inseritoDa || '',
       v.confermato ? 'Confermato' : 'Da confermare',
-      conFile ? (v.haOriginale ? 'pdf/' : 'foto/') + nomeFile(v, n, est) : '', v.id
+      conFile && !v.senzaFoto ? (v.haOriginale ? 'pdf/' : 'foto/') + nomeFile(v, n, est) : '', v.id
     ];
   });
 

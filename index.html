@@ -48,7 +48,7 @@
         <p class="zona-rilascio"><span class="ico-slot" data-icona="carica"></span>Trascina qui i PDF o le immagini degli scontrini già scansionati: finiscono in vaschetta e vengono letti uno dopo l'altro.</p>
         <div class="vuoto" id="elenco-vuoto" hidden>
           <p class="vuoto-titolo">Nessuno scontrino qui.</p>
-          <p>Fotografa uno scontrino con <strong>Scatta</strong> oppure carica PDF e immagini già scansionati.</p>
+          <p>Fotografa uno scontrino con <strong>Scatta</strong>, carica PDF e immagini già scansionati oppure scrivi i dati con <strong>A mano</strong>.</p>
         </div>
       </section>
 
@@ -136,6 +136,9 @@
     </nav>
 
     <div class="azioni" id="azioni">
+      <button class="bottone-mano" type="button" id="bottone-mano" title="Inserisci uno scontrino a mano, senza foto">
+        <span class="ico-slot" data-icona="penna"></span>A mano
+      </button>
       <label class="bottone-carica" title="Carica PDF o immagini">
         <span class="ico-slot" data-icona="carica"></span><span class="testo-carica">Carica PDF o foto</span>
         <input type="file" id="input-carica" accept="application/pdf,image/*" multiple hidden>
